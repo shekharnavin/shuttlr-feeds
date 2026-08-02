@@ -6,7 +6,7 @@ This Python project ingests badminton-related external feeds, refines the conten
 
 - Pulls RSS or Atom feed items from badminton sources
 - Keeps only badminton-related articles
-- Uses AI to rewrite titles and summaries into app-friendly content
+- Uses a local Ollama model to rewrite titles and summaries into app-friendly content
 - Preserves the original article link and source name
 - Exposes API endpoints your mobile or web app can call
 - Stores processed content in a local JSON file for a simple first version
@@ -16,7 +16,7 @@ This Python project ingests badminton-related external feeds, refines the conten
 - FastAPI
 - Uvicorn
 - feedparser
-- OpenAI Python SDK
+- Ollama (same local model server shuttlr-backend uses for fixture generation), called over HTTP via httpx
 
 ## Project structure
 
@@ -95,7 +95,11 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-5. Add your OpenAI API key to `.env`
+5. Make sure Ollama is running locally with the configured model pulled (defaults to `llama3.2:3b` - the same model shuttlr-backend uses for fixture generation):
+
+```powershell
+ollama pull llama3.2:3b
+```
 
 6. Run the API:
 
@@ -105,6 +109,6 @@ uvicorn app.main:app --reload --port 4000
 
 ## Notes
 
-- If OpenAI is not configured, the project still works using a safe fallback summary flow.
+- If Ollama is unreachable or the model call fails for any reason, the project still works using a safe fallback summary flow (the raw feed snippet, untouched).
 - This first version stores data in `data/articles.json`.
 - You can later add cron or APScheduler for automatic background ingestion.
