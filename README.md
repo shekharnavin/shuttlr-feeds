@@ -112,3 +112,61 @@ uvicorn app.main:app --reload --port 4000
 - If Ollama is unreachable or the model call fails for any reason, the project still works using a safe fallback summary flow (the raw feed snippet, untouched).
 - This first version stores data in `data/articles.json`.
 - You can later add cron or APScheduler for automatic background ingestion.
+
+## Docker
+
+### Local development
+
+The local image runs Uvicorn with reload enabled. It expects Ollama to run on
+the host machine and reaches it through `host.docker.internal`.
+
+```bash
+cp .env.docker.example .env.docker
+docker compose --env-file .env.docker up --build
+```
+
+API: `http://localhost:4000`
+
+On Linux, the compose file adds the `host.docker.internal:host-gateway` mapping
+so the container can reach a host Ollama instance.
+
+### Production image
+
+Build the production image with:
+
+```bash
+docker build -f Dockerfile.prod -t shuttlr-feeds:prod .
+```
+
+For the Coolify deployment used by Shuttlr, configure:
+
+```env
+PORT=4000
+OLLAMA_BASE_URL=http://shuttlr-ollama:11434
+OLLAMA_MODEL=llama3.2:3b
+APP_BASE_URL=https://feeds.shuttlr.in
+```
+
+Use `Dockerfile.prod` as the Dockerfile location and expose container port
+`4000`. Do not publish an Ollama host port; `shuttlr-ollama` is the private
+Docker network alias.
+
+The application writes processed feed data to `/app/data/articles.json`.
+Production deployments should mount persistent storage at `/app/data` so data
+survives container replacement/redeployment.
+
+The production container intentionally runs a single Uvicorn worker while the
+repository is backed by one JSON file. Multiple worker processes could race on
+writes to that file.
+
+### Production Compose
+
+An optional production Compose definition is provided:
+
+```bash
+cp .env.prod.example .env.prod
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+```
+
+For Coolify's normal **Dockerfile** build pack, `docker-compose.prod.yml` is not
+required; it is included for direct Docker deployments and parity testing.
