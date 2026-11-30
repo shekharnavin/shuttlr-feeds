@@ -14,21 +14,36 @@ OLLAMA_TIMEOUT_SECONDS = 30
 CONTENT_TYPES = {"news", "match-result", "player-update", "analysis", "other"}
 
 
-def _article_id(item: RawFeedItem) -> str:
+# Built from the headline alone (not the source), so the same story arriving
+# through two feeds - both Google News searches, say - is stored once.
+# Public: ingestion checks it before paying for an Ollama call.
+def article_id(item: RawFeedItem) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", item.title.lower()).strip("-")
-    return f"{item.source.id}-{slug[:50]}"
+    return f"news-{slug[:60]}"
+
+
+def _source_name(item: RawFeedItem) -> str:
+    return item.publisher or item.source.name
+
+
+# A snippet shorter than this is a headline echo or a teaser, not something
+# a model can summarise without inventing detail - those skip Ollama.
+MIN_SNIPPET_FOR_AI = 80
 
 
 def _fallback_article(item: RawFeedItem) -> RefinedArticle:
     snippet = item.content_snippet[:240].strip()
     return RefinedArticle(
-        id=_article_id(item),
+        id=article_id(item),
         title=item.title,
-        summary=snippet or "Badminton update from an external source.",
-        source_name=item.source.name,
+        # Empty when the feed gave no real description: the app then shows the
+        # headline and a link to the full story instead of filler text.
+        summary=snippet,
+        source_name=_source_name(item),
         original_link=item.link,
         original_title=item.title,
         published_at=item.published_at,
+        image_url=item.image_url,
         tags=["badminton"],
         relevance_score=75,
         content_type="news",
@@ -87,13 +102,14 @@ def _refined_from_ollama(item: RawFeedItem) -> RefinedArticle:
         content_type = "news"
 
     return RefinedArticle(
-        id=_article_id(item),
+        id=article_id(item),
         title=str(parsed["title"]).strip() or item.title,
         summary=str(parsed["summary"]).strip(),
-        source_name=item.source.name,
+        source_name=_source_name(item),
         original_link=item.link,
         original_title=item.title,
         published_at=item.published_at,
+        image_url=item.image_url,
         tags=parsed.get("tags") or ["badminton"],
         relevance_score=max(1, min(int(parsed.get("relevance_score", 80)), 100)),
         content_type=content_type,
@@ -101,6 +117,8 @@ def _refined_from_ollama(item: RawFeedItem) -> RefinedArticle:
 
 
 def refine_item(item: RawFeedItem) -> RefinedArticle:
+    if len(item.content_snippet) < MIN_SNIPPET_FOR_AI:
+        return _fallback_article(item)
     try:
         return _refined_from_ollama(item)
     except Exception:

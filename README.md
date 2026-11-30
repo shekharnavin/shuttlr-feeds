@@ -34,7 +34,8 @@ This Python project ingests badminton-related external feeds, refines the conten
 
 ### `GET /health`
 
-Returns service health.
+Returns service health, the refresh interval, and the last refresh's stats
+(`last_refresh.failed_sources` lists any source that could not be fetched).
 
 ### `GET /api/articles`
 
@@ -48,7 +49,8 @@ Query parameters:
 
 ### `POST /api/admin/ingest`
 
-Pulls the configured feeds, filters, refines, and stores new content.
+Pulls the configured feeds, filters, refines, and stores new content. Not
+needed in normal use: the service refreshes by itself (see below).
 
 ## Article response example
 
@@ -111,7 +113,12 @@ uvicorn app.main:app --reload --port 4000
 
 - If Ollama is unreachable or the model call fails for any reason, the project still works using a safe fallback summary flow (the raw feed snippet, untouched).
 - This first version stores data in `data/articles.json`.
-- You can later add cron or APScheduler for automatic background ingestion.
+- **Automatic refresh:** the service fetches news on start-up and then every
+  `INGEST_INTERVAL_MINUTES` (default `60`; `0` turns it off), in a background
+  thread - no cron needed. Stories older than `MAX_ARTICLE_AGE_DAYS` (default
+  `21`) are dropped on each refresh.
+- Sources live in `app/data/feed_sources.py`. RSS feeds stop working without
+  notice; if the app's news goes stale, check `failed_sources` on `/health`.
 
 ## Docker
 
