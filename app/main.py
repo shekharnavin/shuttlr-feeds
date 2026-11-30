@@ -1,15 +1,65 @@
+import logging
+import threading
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Query
 
-from app.models import RefinedArticle
+from app.config import settings
+from app.models import IngestionStats, RefinedArticle
 from app.services.ingestion import ingest_feeds
 from app.services.repository import read_articles
 
-app = FastAPI(title="Badminton Feed AI API", version="1.0.0")
+logger = logging.getLogger("shuttlr-feeds")
+
+# One refresh at a time: the scheduled run and a manual POST must not write
+# articles.json concurrently.
+_ingest_lock = threading.Lock()
+_last_run: IngestionStats | None = None
+_stop = threading.Event()
+
+
+def _run_ingest() -> IngestionStats | None:
+    global _last_run
+    if not _ingest_lock.acquire(blocking=False):
+        return None
+    try:
+        _last_run = ingest_feeds()
+        logger.info("news refresh: %s", _last_run.model_dump())
+        return _last_run
+    except Exception:
+        logger.exception("news refresh failed")
+        return None
+    finally:
+        _ingest_lock.release()
+
+
+def _refresh_loop() -> None:
+    # Runs immediately (so a fresh start never serves old news for an hour),
+    # then every INGEST_INTERVAL_MINUTES. A daemon thread, so it needs no cron
+    # or extra scheduler package and stops with the process.
+    while not _stop.is_set():
+        _run_ingest()
+        _stop.wait(settings.ingest_interval_minutes * 60)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if settings.ingest_interval_minutes > 0:
+        threading.Thread(target=_refresh_loop, name="news-refresh", daemon=True).start()
+    yield
+    _stop.set()
+
+
+app = FastAPI(title="Badminton Feed AI API", version="1.1.0", lifespan=lifespan)
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, object]:
+    return {
+        "status": "ok",
+        "refresh_interval_minutes": settings.ingest_interval_minutes,
+        "last_refresh": _last_run.model_dump() if _last_run else None,
+    }
 
 
 @app.get("/api/articles")
@@ -44,7 +94,9 @@ def get_articles(
 
 @app.post("/api/admin/ingest")
 def run_ingestion() -> dict[str, object]:
-    stats = ingest_feeds()
+    stats = _run_ingest()
+    if stats is None:
+        return {"message": "A refresh is already running; try again shortly."}
     return {
         "message": "Ingestion completed.",
         "stats": stats.model_dump(),

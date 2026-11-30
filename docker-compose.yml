@@ -1,0 +1,29 @@
+services:
+  feeds:
+    build:
+      context: .
+    container_name: shuttlr-feeds
+    restart: unless-stopped
+    # Published on the host's 4000, which is where the backend already looks
+    # (SHUTTLR_FEEDS_BASE_URL=http://host.docker.internal:4000), so it works
+    # whether this runs in Docker or straight on the host.
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: "4000"
+      # Ollama runs on the host; from inside a container that is
+      # host.docker.internal, not 127.0.0.1.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      # Refreshes on start-up, then every hour.
+      INGEST_INTERVAL_MINUTES: ${INGEST_INTERVAL_MINUTES:-60}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Keep the article store across container rebuilds.
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
